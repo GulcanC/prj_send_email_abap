@@ -1,6 +1,6 @@
 
 
-*&---------------------------------------------------------------------*
+*&--------------------L'objectif est d'automatiser l'envoi de fichiers par e-mail depuis SAP.-------------------------------------------------*
 *&  Include           ZGCO_3_TEST
 *&---------------------------------------------------------------------*
 
@@ -8,37 +8,54 @@
 
 *********************************** ADD A FOLDER FROM A DIRECTORY AND SEND IT VIA EMAIL
 
+" 1) Déclaration des variables, je définis les paramètres obligatoires de mon écran de séléction : le répertoire, l'adresse e-mail et l'objet du message
+
 PARAMETERS : "p_attach TYPE char200 OBLIGATORY,    " Select the Folder on the Desktop from F4 help
 
   p_attach TYPE char200 OBLIGATORY,
   p_email  TYPE char50 OBLIGATORY,       " Email ID
-  p_subj   TYPE char50 OBLIGATORY.
-" Subject of the Emaill
+  p_subj   TYPE char50 OBLIGATORY.        " Subject of the Email
+
+" 2) Déclaration des données  - DATA, je déclare les données nécessaire au traitment du programme ABAP. 
+
 DATA : t_hextab       TYPE TABLE OF string,
-       l_file         TYPE string,
-       t_mailhex      TYPE solix_tab,
+       l_file         TYPE string, "variable simple, stocker une valeur,  => SE11/SE12 vérifier les types et les structures 
+       t_mailhex      TYPE solix_tab, " tables internes, stocker plusieurs lignes
        lv_count       TYPE i,
        gv_email       TYPE adr6-smtp_addr,
        t_body         TYPE TABLE OF solisti1,
        gr_recipient   TYPE REF TO if_recipient_bcs,
        tl_textpool    TYPE TABLE OF textpool,
-       wa_textpool    LIKE LINE OF tl_textpool,
+       wa_textpool    LIKE LINE OF tl_textpool, " work areas, manipuler une ligne
        it_contents    TYPE soli_tab,
        lv_attach_name TYPE sood-objdes,
        l_subject      TYPE so_obj_des,
-       l_document     TYPE REF TO cl_document_bcs,
+       l_document     TYPE REF TO cl_document_bcs, " référence aux objets, accéder aux objets et à leurs méthodes, SE24 consulter les classes et les méthodes
        w_document     TYPE REF TO cl_bcs,
        wa_contents    LIKE LINE OF it_contents,
        lv_filename    TYPE string,
        l_result       TYPE os_boolean,
        lv_string      TYPE string.
-DATA : file_table LIKE TABLE OF sdokpath WITH HEADER LINE .
-DATA : dir_table LIKE TABLE OF sdokpath WITH HEADER LINE .
-DATA : file_count TYPE i,
+
+" 3) Je déclare deux tables internes, avec WITH HEADER LINE, basées sur la structure standard SAP SDOKPATH, est une structure standard du dictionnaire ABAP qui permet de représenter les chemins des fichiers ou des répertoires
+
+DATA : file_table LIKE TABLE OF sdokpath WITH HEADER LINE . " je stock la liste des fichiers présents dans le répertoire sélectionné
+DATA : dir_table LIKE TABLE OF sdokpath WITH HEADER LINE .  " je stock la liste des sous-répertoires
+DATA : file_count TYPE i, 
        dircount   TYPE i.
 
+" 4) Optimisation => WITH HEADER LINE est une ancienne syntax ABAP. Pour améliorer la lisibilité et la maintenace du code, je peux déclarer séparément la table interne et la work area
+
+" DATA lt_files TYPE TABLE OF sdokpath.
+" DATA ls_file TYPE sdokpath.
+
+" 5) Séléction d'un dossier sur l'ordinateur en appuyant sur la touche F4, j'utilise l'événement AT SELECTION-SCREEN ON VALUE-REQUEST
+" 6) J'appelle la méthode statique DIRECTORY_BROWSE de la classe standard CL_GUI_FRONTEND_SERVICES pour permettre à l'utilisateur de sélectionner un répertoire. SE24 Class Builder
+
 AT SELECTION-SCREEN ON VALUE-REQUEST FOR p_attach.
-  CALL METHOD cl_gui_frontend_services=>directory_browse
+
+" 7) DIRECORY_BROWSE pour ouvrir une fenetre de sélection et récupérer le chemin du dossier sélectionné. Le symbol => permet d'appeler une methode (directory_browse) statique sans créer d'instance de la classe. 
+  CALL METHOD cl_gui_frontend_services=>directory_browse  
     CHANGING
       selected_folder      = lv_string
     EXCEPTIONS
@@ -46,6 +63,11 @@ AT SELECTION-SCREEN ON VALUE-REQUEST FOR p_attach.
       error_no_gui         = 2
       not_supported_by_gui = 3
       OTHERS               = 4.
+
+" 8) J'utilise une condition IF...ELSE...ENDIF pour vérifier si l'appel de la méthode DIRECTORY_BROWSE s'est déroulé correctement. Si SY6SUBERC n'est pas 0, j'affiche le message d'erreur SAP.Sinon, j'affecte le chemin du répertoire sélectionné au paramètre p_attach
+
+" 9) SE91 : consulter les classes et les numéros de messages SAP
+
   IF sy-subrc <> 0.
     MESSAGE ID sy-msgid TYPE sy-msgty NUMBER sy-msgno
               WITH sy-msgv1 sy-msgv2 sy-msgv3 sy-msgv4.
@@ -53,6 +75,8 @@ AT SELECTION-SCREEN ON VALUE-REQUEST FOR p_attach.
      p_attach = lv_string.
 
   ENDIF.
+
+" 10) J'utilise l'événement START-OF-SELECTION pour démarrer le traitment principal du programme après la validation de l'écran de sélection. 
 
 START-OF-SELECTION.
   " CHECK IF THE FOLDER PATH IS INITIAL, IF INITIAL LEAVE THE PROGRAM, ELSE COPY THE SUBJECT. ---> IT ALL DEPENDS ON HOW YOU VALIDATE.
@@ -62,6 +86,8 @@ START-OF-SELECTION.
     l_subject = p_subj.
   ENDIF.
   " GETS ALL THE FILES NAMES IN THE SELECTED FOLDER
+" 11) J'utilise le module fonction standard SAP pour récupere la liste des fichiers et des sous-répertoires présents dans le répertoire sélectionné. SE37 Function builder
+
   CALL FUNCTION 'TMP_GUI_DIRECTORY_LIST_FILES'
     EXPORTING
       directory  = p_attach
@@ -75,13 +101,18 @@ START-OF-SELECTION.
       cntl_error = 1
       OTHERS     = 2.
   " TELL HOW MANY FIELDS EXISTS
+" 12) J'affiche le nombre de fichier récupérés
   WRITE:/ 'no of files in the floder is : '(005), file_count.
   SKIP 1.
   WRITE:/ sy-uline.
   WRITE:/ sy-uline.
   " PROCESS THE DATA TO SEND MAIL WITH ATTACHMENT.
+
+" 13) Je parcours la table interne file_table à l'aide d'une boucle LOOP AT pour traiter chaque fichier individuellement.
   LOOP AT file_table.
+" 14) J'utilise SY-TABIX pour récupérer l'index de la ligne en cours
     lv_count = sy-tabix.
+" 15) J'utilise CONCATENATE pour construire le chemin complet du fichier
     CONCATENATE p_attach '\' file_table INTO lv_filename.
     MOVE lv_filename TO l_file.
     CALL FUNCTION 'GUI_UPLOAD'
